@@ -86,6 +86,7 @@ import me.magnum.melonds.ui.emulator.input.FrontendInputHandler
 import me.magnum.melonds.ui.emulator.input.INativeInputListener
 import me.magnum.melonds.ui.emulator.input.InputProcessor
 import me.magnum.melonds.ui.emulator.input.MelonTouchHandler
+import me.magnum.melonds.ui.emulator.multiplayer.MultiplayerSessionWatcher
 import me.magnum.melonds.ui.emulator.model.EmulatorOverlay
 import me.magnum.melonds.ui.emulator.model.EmulatorState
 import me.magnum.melonds.ui.emulator.model.EmulatorUiEvent
@@ -416,6 +417,18 @@ class EmulatorActivity : AppCompatActivity() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 permissionHandler.observePermissionRequests().collect {
                     permissionRequestLauncher.launch(arrayOf(it))
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                MultiplayerSessionWatcher().watch { event ->
+                    val message = when (event) {
+                        is MultiplayerSessionWatcher.Event.PlayerJoined -> getString(R.string.multiplayer_player_joined, event.name)
+                        is MultiplayerSessionWatcher.Event.PlayerLeft -> getString(R.string.multiplayer_player_left, event.name)
+                    }
+                    Toast.makeText(this@EmulatorActivity, message, Toast.LENGTH_SHORT).show()
                 }
             }
         }

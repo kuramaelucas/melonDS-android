@@ -411,4 +411,42 @@
         <item>Ajustar em baixo</item>
         <item>Ajustar à direita</item>
     </string-array>
+    <string name="category_multiplayer">Multijogador</string>
+    <string name="category_multiplayer_summary">Comunicação sem fio local via Wi-Fi (trocas, batalhas)</string>
+    <string name="multiplayer_role_off">Desligado</string>
+    <string name="multiplayer_player_name">Nome do jogador</string>
+    <string name="multiplayer_search_sessions">Procurar sessões</string>
+    <string name="multiplayer_host_failed">Falha ao hospedar a sessão multijogador. Outra sessão pode já estar em execução neste dispositivo.</string>
+    <string name="multiplayer_join_failed">Falha ao conectar ao anfitrião. Verifique o endereço IP e se os dois dispositivos estão na mesma rede Wi-Fi.</string>
+    <string name="multiplayer_join_address_missing">Nenhum endereço de anfitrião definido para o multijogador. Jogando sem multijogador.</string>
+    <string name="multiplayer_start_hosting">Começar a hospedar</string>
+    <string name="multiplayer_stop_hosting">Parar de hospedar</string>
+    <string name="multiplayer_connect">Conectar</string>
+    <string name="multiplayer_disconnect">Desconectar</string>
+    <string name="multiplayer_status">Status</string>
+    <string name="multiplayer_status_not_connected">Não conectado</string>
+    <string name="multiplayer_status_waiting_for_player">Hospedando. Aguardando outro jogador se conectar…</string>
+    <string name="multiplayer_status_connected_to">Conectado a %1$s (%2$d ms)</string>
+    <string name="multiplayer_player_joined">%1$s entrou na sessão multijogador</string>
+    <string name="multiplayer_player_left">%1$s saiu da sessão multijogador</string>
+    <string name="multiplayer_status_connected_to_host">Conectado ao anfitrião</string>
+    <string name="multiplayer_status_player_connected">Conectado: %1$s (%2$d ms)</string>
+    <string name="multiplayer_host_address">Endereço IP do anfitrião</string>
+    <string name="multiplayer_host_address_hint">Digite o endereço IP exibido no dispositivo anfitrião. Os dois dispositivos devem estar na mesma rede Wi-Fi.</string>
+    <string name="multiplayer_local_address">Endereço IP deste dispositivo</string>
+    <string name="multiplayer_local_address_unknown">Não conectado a uma rede Wi-Fi</string>
+    <string name="multiplayer_role_title">Multijogador</string>
+    <string name="multiplayer_role_host">Hospedar</string>
+    <string name="multiplayer_role_join">Entrar</string>
+    <string name="multiplayer_connection_method_title">Método de conexão</string>
+    <string name="multiplayer_discovered_peers_title">Sessões disponíveis</string>
+    <string name="multiplayer_searching">Procurando…</string>
+    <string name="multiplayer_connecting">Conectando…</string>
+    <string name="multiplayer_starting">Iniciando sessão…</string>
+    <string name="multiplayer_discovering">Procurando jogadores…</string>
+    <string name="multiplayer_connected">Conectado</string>
+    <string name="multiplayer_error_connection_failed">Falha na conexão</string>
+    <string name="multiplayer_error_discovery_failed">Falha na busca</string>
+    <string name="multiplayer_error_lan_init_failed">Falha ao inicializar a sessão LAN</string>
+    <string name="multiplayer_error_permission_denied">Permissões necessárias não concedidas</string>
 </resources>
