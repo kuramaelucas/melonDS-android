@@ -212,7 +212,6 @@ namespace MelonDSAndroid
 
     u32 loop()
     {
-        MPInterface::Get().Process();
         return instance->runFrame();
     }
 

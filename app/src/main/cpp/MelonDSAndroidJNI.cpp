@@ -1,7 +1,9 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <jni.h>
+#include <map>
 #include <string>
+#include <vector>
 #include <sstream>
 #include <stdlib.h>
 #include <pthread.h>
@@ -48,6 +50,12 @@ pthread_cond_t emuThreadCond;
 
 bool started = false;
 
+// Guards the current MPInterface instance. MPInterface::Set() destroys the previous instance, so
+// anything that uses the interface (the emulator thread while running a frame, the background
+// pump, session setup/teardown and the status queries made by the UI) must hold this lock.
+// Lock order: when both are needed, multiplayerMutex must never be acquired while holding this one.
+std::mutex multiplayerInterfaceMutex;
+
 // While no game is running, a background thread keeps the multiplayer session alive (accepting
 // connections, advertising the session and receiving player updates). While a game is running,
 // the emulator thread takes over and the pump stays idle.
@@ -78,10 +86,13 @@ static void startMultiplayerPump()
                 continue;
             }
 
-            if (melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
-                melonDS::MPInterface::Get().Process();
-
+            // Release the pump state lock before taking the interface lock to respect the lock order
             innerLock.unlock();
+            {
+                std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+                if (melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
+                    melonDS::MPInterface::Get().Process();
+            }
             usleep(8000);
             innerLock.lock();
         }
@@ -282,7 +293,12 @@ Java_me_magnum_melonds_MelonEmulator_loadRomInternal(JNIEnv* env, jobject thiz, 
     const char* gbaSram = gbaSramPath == nullptr ? nullptr : env->GetStringUTFChars(gbaSramPath, &isCopy);
 
     MelonDSAndroid::RomGbaSlotConfig* gbaSlotConfig = buildGbaSlotConfig((GbaSlotType) gbaSlotType, gbaRom, gbaSram);
-    int result = MelonDSAndroid::loadRom(rom, sram, gbaSlotConfig);
+    int result;
+    {
+        // Loading resets the console, which may begin/end the multiplayer instance
+        std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+        result = MelonDSAndroid::loadRom(rom, sram, gbaSlotConfig);
+    }
     delete gbaSlotConfig;
 
     if (isCopy == JNI_TRUE) {
@@ -297,6 +313,7 @@ Java_me_magnum_melonds_MelonEmulator_loadRomInternal(JNIEnv* env, jobject thiz, 
 
 JNIEXPORT jint JNICALL
 Java_me_magnum_melonds_MelonEmulator_bootFirmwareInternal(JNIEnv* env, jobject thiz) {
+    std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
     return MelonDSAndroid::bootFirmware();
 }
 
@@ -311,7 +328,8 @@ Java_me_magnum_melonds_MelonEmulator_startEmulation(JNIEnv* env, jobject thiz)
     MelonDSAndroid::setFrameSkipEnabled(false);
 
     {
-        // Waits for any in-flight pump iteration, so that only the emulator thread drives the session from now on
+        // From now on only the emulator thread drives the session. Any in-flight pump iteration is
+        // serialized with the emulator thread by multiplayerInterfaceMutex
         std::lock_guard<std::mutex> lock(multiplayerMutex);
         multiplayerPumpActive = false;
     }
@@ -427,7 +445,10 @@ Java_me_magnum_melonds_MelonEmulator_resetEmulation(JNIEnv* env, jobject thiz) {
 
         // Make sure that the thread is really paused to avoid data corruption
         while (!isThreadReallyPaused);
-        MelonDSAndroid::reset();
+        {
+            std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+            MelonDSAndroid::reset();
+        }
         Java_me_magnum_melonds_MelonEmulator_resumeEmulation(env, thiz);
     } else {
         // If the emulation is stopping, just ignore it
@@ -525,63 +546,104 @@ Java_me_magnum_melonds_MelonEmulator_getRewindWindow(JNIEnv* env, jobject thiz) 
     return rewindWindow;
 }
 
-static bool multiplayerSessionActive = false;
+// Read by the UI without taking any lock
+static std::atomic_bool multiplayerSessionActive{false};
 
-static void shutdownMultiplayerSession()
+// Serializes session/discovery setup and teardown, which may be requested from several threads
+// (the settings screen and the ROM launch). Holding it guarantees that the current MPInterface
+// instance is not replaced. Lock order: multiplayerLifecycleMutex -> multiplayerMutex -> multiplayerInterfaceMutex
+static std::mutex multiplayerLifecycleMutex;
+
+static melonDS::LAN* currentLanInterface()
 {
-    stopMultiplayerPump();
-    if (melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
+    if (melonDS::MPInterface::GetType() != melonDS::MPInterface_LAN)
+        return nullptr;
+    return &static_cast<melonDS::LAN&>(melonDS::MPInterface::Get());
+}
+
+// Replaces the current interface, making sure that a LAN instance releases its sockets first.
+// The LAN destructor does not close the discovery socket, which would keep the discovery port
+// bound and make every following discovery attempt fail.
+// Must be called with multiplayerLifecycleMutex and multiplayerInterfaceMutex held
+static void replaceMultiplayerInterfaceLocked(melonDS::MPInterfaceType type)
+{
+    if (melonDS::LAN* lan = currentLanInterface())
     {
-        static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).EndSession();
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
+        lan->EndSession();
+        lan->EndDiscovery();
     }
+    melonDS::MPInterface::Set(type);
+}
+
+// Must be called with multiplayerLifecycleMutex held
+static void shutdownMultiplayerSessionLocked()
+{
+    // The pump thread needs the interface lock to finish its iteration, so it must be stopped first
+    stopMultiplayerPump();
+
+    std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+    if (melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
+        replaceMultiplayerInterfaceLocked(melonDS::MPInterface_Dummy);
     multiplayerSessionActive = false;
+}
+
+// Starts hosting a session if hostAddress is null. Otherwise, joins the session at hostAddress
+static jboolean startMultiplayerSession(JNIEnv* env, jstring playerName, jstring hostAddress)
+{
+    std::lock_guard<std::mutex> lifecycleLock(multiplayerLifecycleMutex);
+    shutdownMultiplayerSessionLocked();
+
+    const char* name = env->GetStringUTFChars(playerName, nullptr);
+    const char* host = hostAddress == nullptr ? nullptr : env->GetStringUTFChars(hostAddress, nullptr);
+
+    bool result;
+    {
+        // Connecting may take a few seconds. A running game is always paused while the user is in
+        // the settings, so blocking the emulator thread meanwhile is fine
+        std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+        replaceMultiplayerInterfaceLocked(melonDS::MPInterface_LAN);
+        melonDS::LAN* lan = currentLanInterface();
+        result = host == nullptr ? lan->StartHost(name, 2) : lan->StartClient(name, host);
+
+        if (result)
+            multiplayerSessionActive = true;
+        else
+            replaceMultiplayerInterfaceLocked(melonDS::MPInterface_Dummy);
+    }
+
+    env->ReleaseStringUTFChars(playerName, name);
+    if (host != nullptr)
+        env->ReleaseStringUTFChars(hostAddress, host);
+
+    if (result)
+        startMultiplayerPump();
+
+    return result;
+}
+
+static jobjectArray toJavaStringArray(JNIEnv* env, const std::vector<std::string>& entries)
+{
+    jclass stringClass = env->FindClass("java/lang/String");
+    jobjectArray result = env->NewObjectArray((jsize) entries.size(), stringClass, nullptr);
+    for (jsize i = 0; i < (jsize) entries.size(); i++)
+    {
+        jstring entryString = env->NewStringUTF(entries[i].c_str());
+        env->SetObjectArrayElement(result, i, entryString);
+        env->DeleteLocalRef(entryString);
+    }
+    return result;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerStartHost(JNIEnv* env, jobject thiz, jstring playerName)
 {
-    shutdownMultiplayerSession();
-
-    melonDS::MPInterface::Set(melonDS::MPInterface_LAN);
-    const char* name = env->GetStringUTFChars(playerName, nullptr);
-    bool result = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).StartHost(name, 2);
-    env->ReleaseStringUTFChars(playerName, name);
-
-    if (result)
-    {
-        multiplayerSessionActive = true;
-        startMultiplayerPump();
-    }
-    else
-    {
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
-    }
-    return result;
+    return startMultiplayerSession(env, playerName, nullptr);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerJoin(JNIEnv* env, jobject thiz, jstring playerName, jstring hostAddress)
 {
-    shutdownMultiplayerSession();
-
-    melonDS::MPInterface::Set(melonDS::MPInterface_LAN);
-    const char* name = env->GetStringUTFChars(playerName, nullptr);
-    const char* host = env->GetStringUTFChars(hostAddress, nullptr);
-    bool result = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).StartClient(name, host);
-    env->ReleaseStringUTFChars(playerName, name);
-    env->ReleaseStringUTFChars(hostAddress, host);
-
-    if (result)
-    {
-        multiplayerSessionActive = true;
-        startMultiplayerPump();
-    }
-    else
-    {
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
-    }
-    return result;
+    return startMultiplayerSession(env, playerName, hostAddress);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -594,42 +656,43 @@ Java_me_magnum_melonds_MelonEmulator_multiplayerIsActive(JNIEnv* env, jobject th
 JNIEXPORT jobjectArray JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerGetPlayers(JNIEnv* env, jobject thiz)
 {
-    jclass stringClass = env->FindClass("java/lang/String");
-    if (!multiplayerSessionActive || melonDS::MPInterface::GetType() != melonDS::MPInterface_LAN)
-        return env->NewObjectArray(0, stringClass, nullptr);
+    std::vector<std::string> entries;
 
-    auto players = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).GetPlayerList();
-    jobjectArray result = env->NewObjectArray((jsize) players.size(), stringClass, nullptr);
-    jsize index = 0;
-    for (const auto& player : players)
+    // Called from the UI thread, so never wait for a connection attempt to finish. GetPlayerList() is
+    // internally synchronized, so only the instance's lifetime needs to be guaranteed
+    std::unique_lock<std::mutex> lifecycleLock(multiplayerLifecycleMutex, std::try_to_lock);
+    melonDS::LAN* lan = lifecycleLock.owns_lock() && multiplayerSessionActive ? currentLanInterface() : nullptr;
+    if (lan != nullptr)
     {
-        char name[33];
-        strncpy(name, player.Name, 32);
-        name[32] = '\0';
+        for (const auto& player : lan->GetPlayerList())
+        {
+            char name[33];
+            strncpy(name, player.Name, 32);
+            name[32] = '\0';
 
-        char entry[96];
-        snprintf(entry, sizeof(entry), "%s|%d|%u|%d", name, (int) player.Status, player.Ping, player.IsLocalPlayer ? 1 : 0);
-        jstring entryString = env->NewStringUTF(entry);
-        env->SetObjectArrayElement(result, index++, entryString);
-        env->DeleteLocalRef(entryString);
+            char entry[96];
+            snprintf(entry, sizeof(entry), "%s|%d|%u|%d", name, (int) player.Status, player.Ping, player.IsLocalPlayer ? 1 : 0);
+            entries.emplace_back(entry);
+        }
     }
-    return result;
+    return toJavaStringArray(env, entries);
 }
 
 
 JNIEXPORT jboolean JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerStartDiscovery(JNIEnv* env, jobject thiz)
 {
+    std::lock_guard<std::mutex> lifecycleLock(multiplayerLifecycleMutex);
+
     // Never interfere with a session that is already running
     if (multiplayerSessionActive)
         return JNI_FALSE;
-    if (melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
 
-    melonDS::MPInterface::Set(melonDS::MPInterface_LAN);
-    bool result = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).StartDiscovery();
+    std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+    replaceMultiplayerInterfaceLocked(melonDS::MPInterface_LAN);
+    bool result = currentLanInterface()->StartDiscovery();
     if (!result)
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
+        replaceMultiplayerInterfaceLocked(melonDS::MPInterface_Dummy);
     return result;
 }
 
@@ -637,43 +700,53 @@ Java_me_magnum_melonds_MelonEmulator_multiplayerStartDiscovery(JNIEnv* env, jobj
 JNIEXPORT jobjectArray JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerPollSessions(JNIEnv* env, jobject thiz)
 {
-    jclass stringClass = env->FindClass("java/lang/String");
-    if (multiplayerSessionActive || melonDS::MPInterface::GetType() != melonDS::MPInterface_LAN)
-        return env->NewObjectArray(0, stringClass, nullptr);
+    std::vector<std::string> entries;
 
-    auto& lan = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get());
-    lan.Process();
-    auto sessions = lan.GetDiscoveryList();
-
-    jobjectArray result = env->NewObjectArray((jsize) sessions.size(), stringClass, nullptr);
-    jsize index = 0;
-    for (const auto& [address, data] : sessions)
+    std::lock_guard<std::mutex> lifecycleLock(multiplayerLifecycleMutex);
+    if (!multiplayerSessionActive)
     {
-        char entry[160];
-        snprintf(entry, sizeof(entry), "%u.%u.%u.%u|%s|%d|%d",
-                 (address >> 24) & 0xFF, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF,
-                 data.SessionName, data.NumPlayers, data.MaxPlayers);
-        jstring entryString = env->NewStringUTF(entry);
-        env->SetObjectArrayElement(result, index++, entryString);
-        env->DeleteLocalRef(entryString);
+        std::map<u32, melonDS::LAN::DiscoveryData> sessions;
+        {
+            std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+            if (melonDS::LAN* lan = currentLanInterface())
+            {
+                lan->Process();
+                sessions = lan->GetDiscoveryList();
+            }
+        }
+
+        for (const auto& [address, data] : sessions)
+        {
+            char sessionName[sizeof(data.SessionName) + 1];
+            memcpy(sessionName, data.SessionName, sizeof(data.SessionName));
+            sessionName[sizeof(data.SessionName)] = '\0';
+
+            char entry[160];
+            snprintf(entry, sizeof(entry), "%u.%u.%u.%u|%s|%d|%d",
+                     (address >> 24) & 0xFF, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF,
+                     sessionName, data.NumPlayers, data.MaxPlayers);
+            entries.emplace_back(entry);
+        }
     }
-    return result;
+    return toJavaStringArray(env, entries);
 }
 
 JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerStopDiscovery(JNIEnv* env, jobject thiz)
 {
+    std::lock_guard<std::mutex> lifecycleLock(multiplayerLifecycleMutex);
     if (!multiplayerSessionActive && melonDS::MPInterface::GetType() == melonDS::MPInterface_LAN)
     {
-        static_cast<melonDS::LAN&>(melonDS::MPInterface::Get()).EndDiscovery();
-        melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
+        std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+        replaceMultiplayerInterfaceLocked(melonDS::MPInterface_Dummy);
     }
 }
 
 JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_multiplayerStop(JNIEnv* env, jobject thiz)
 {
-    shutdownMultiplayerSession();
+    std::lock_guard<std::mutex> lifecycleLock(multiplayerLifecycleMutex);
+    shutdownMultiplayerSessionLocked();
 }
 
 JNIEXPORT void JNICALL
@@ -693,7 +766,11 @@ Java_me_magnum_melonds_MelonEmulator_stopEmulation(JNIEnv* env, jobject thiz)
         pthread_cond_destroy(&emuThreadCond);
     }
 
-    MelonDSAndroid::cleanup();
+    {
+        // Destroying the console ends its multiplayer instance
+        std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+        MelonDSAndroid::cleanup();
+    }
 
     if (multiplayerSessionActive)
     {
@@ -884,7 +961,12 @@ void* emulate(void*)
 
         auto frameStart = std::chrono::steady_clock::now();
 
-        u32 nLines = MelonDSAndroid::loop();
+        u32 nLines;
+        {
+            // The frame may use the multiplayer interface (processing and sending/receiving packets)
+            std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+            nLines = MelonDSAndroid::loop();
+        }
 
         auto frameDuration = std::chrono::steady_clock::now() - frameStart;
         if (performanceHintSession != nullptr)

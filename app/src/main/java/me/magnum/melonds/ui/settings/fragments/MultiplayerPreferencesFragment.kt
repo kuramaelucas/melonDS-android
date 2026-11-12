@@ -13,18 +13,20 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.MelonEmulator
 import me.magnum.melonds.R
+import me.magnum.melonds.domain.model.multiplayer.DiscoveredMultiplayerSession
+import me.magnum.melonds.domain.model.multiplayer.MultiplayerPlayer
 import me.magnum.melonds.ui.settings.PreferenceFragmentTitleProvider
 import java.net.Inet4Address
 
 class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTitleProvider {
-
-    private class DiscoveredSession(val address: String, val name: String, val players: Int, val maxPlayers: Int)
 
     private var discoveryJob: Job? = null
 
@@ -57,9 +59,8 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
 
         rolePreference.setOnPreferenceChangeListener { _, newValue ->
             // Changing the role invalidates the current session
-            MelonEmulator.multiplayerStop()
+            stopSession()
             updateVisibility(newValue as String)
-            updateStatus()
             true
         }
         searchPreference.setOnPreferenceClickListener {
@@ -100,8 +101,7 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         if (isConnecting) return
 
         if (MelonEmulator.multiplayerIsActive()) {
-            MelonEmulator.multiplayerStop()
-            updateStatus()
+            stopSession()
             return
         }
 
@@ -123,6 +123,20 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
             if (!success) {
                 Toast.makeText(requireContext(), if (isHost) R.string.multiplayer_host_failed else R.string.multiplayer_join_failed, Toast.LENGTH_LONG).show()
             }
+            updateStatus()
+        }
+    }
+
+    /**
+     * Stops the current session in the background. Stopping waits for any connection attempt in progress, which may take a
+     * few seconds, so it must not run in the main thread.
+     */
+    private fun stopSession() {
+        isConnecting = true
+        updateStatus()
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { MelonEmulator.multiplayerStop() }
+            isConnecting = false
             updateStatus()
         }
     }
@@ -152,24 +166,21 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
             return
         }
 
-        // Status: 1 = client, 2 = host
-        val remotePlayers = MelonEmulator.multiplayerGetPlayers().mapNotNull { entry ->
-            val parts = entry.split('|')
-            if (parts.size != 4 || parts[3] == "1") return@mapNotNull null
-            Triple(parts[0], parts[1].toIntOrNull() ?: 0, parts[2].toIntOrNull() ?: 0)
-        }.filter { it.second == 1 || it.second == 2 }
+        val remotePlayers = MelonEmulator.multiplayerGetPlayers()
+            .mapNotNull { MultiplayerPlayer.parse(it) }
+            .filter { !it.isLocalPlayer && it.isConnected }
 
         statusPreference.summary = when {
             isHost && remotePlayers.isEmpty() -> getString(R.string.multiplayer_status_waiting_for_player)
-            isHost -> remotePlayers.joinToString("\n") { getString(R.string.multiplayer_status_player_connected, it.first, it.third) }
+            isHost -> remotePlayers.joinToString("\n") { getString(R.string.multiplayer_status_player_connected, it.name, it.ping) }
             remotePlayers.isEmpty() -> getString(R.string.multiplayer_status_connected_to_host)
-            else -> remotePlayers.joinToString("\n") { getString(R.string.multiplayer_status_connected_to, it.first, it.third) }
+            else -> remotePlayers.joinToString("\n") { getString(R.string.multiplayer_status_connected_to, it.name, it.ping) }
         }
     }
 
     private fun showSessionSearchDialog(hostAddressPreference: EditTextPreference) {
         val adapter = ArrayAdapter<String>(requireContext(), android.R.layout.simple_list_item_1)
-        val sessions = mutableListOf<DiscoveredSession>()
+        val sessions = mutableListOf<DiscoveredMultiplayerSession>()
 
         val dialog = AlertDialog.Builder(requireContext())
             .setTitle(R.string.multiplayer_discovered_peers_title)
@@ -201,9 +212,11 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         dialog.show()
     }
 
-    private fun startDiscovery(onResult: (List<DiscoveredSession>) -> Unit, onFailure: () -> Unit) {
-        discoveryJob?.cancel()
+    private fun startDiscovery(onResult: (List<DiscoveredMultiplayerSession>) -> Unit, onFailure: () -> Unit) {
+        val previousJob = discoveryJob
         discoveryJob = viewLifecycleOwner.lifecycleScope.launch {
+            // The previous search must be fully stopped first, otherwise its cleanup could end the new search
+            previousJob?.cancelAndJoin()
             val started = withContext(Dispatchers.IO) { MelonEmulator.multiplayerStartDiscovery() }
             if (!started) {
                 onFailure()
@@ -213,13 +226,15 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
             try {
                 while (isActive) {
                     val discovered = withContext(Dispatchers.IO) {
-                        MelonEmulator.multiplayerPollSessions().mapNotNull { parseSession(it) }
+                        MelonEmulator.multiplayerPollSessions().mapNotNull { DiscoveredMultiplayerSession.parse(it) }
                     }
                     onResult(discovered)
                     delay(1000)
                 }
             } finally {
-                MelonEmulator.multiplayerStopDiscovery()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    MelonEmulator.multiplayerStopDiscovery()
+                }
             }
         }
     }
@@ -232,12 +247,6 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
     override fun onDestroyView() {
         stopDiscovery()
         super.onDestroyView()
-    }
-
-    private fun parseSession(entry: String): DiscoveredSession? {
-        val parts = entry.split('|')
-        if (parts.size != 4) return null
-        return DiscoveredSession(parts[0], parts[1], parts[2].toIntOrNull() ?: 0, parts[3].toIntOrNull() ?: 0)
     }
 
     private fun getLocalIpAddress(context: Context): String? {
