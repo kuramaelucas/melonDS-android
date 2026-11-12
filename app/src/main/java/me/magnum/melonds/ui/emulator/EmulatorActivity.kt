@@ -55,7 +55,6 @@ import me.magnum.melonds.common.PermissionHandler
 import me.magnum.melonds.databinding.ActivityEmulatorBinding
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.ControllerConfiguration
-import me.magnum.melonds.domain.model.FastForwardMode
 import me.magnum.melonds.domain.model.Input
 import me.magnum.melonds.domain.model.FpsCounterPosition
 import me.magnum.melonds.domain.model.Rect
@@ -82,6 +81,7 @@ import me.magnum.melonds.ui.emulator.component.EmulatorOverlayTracker
 import me.magnum.melonds.ui.emulator.input.ConnectedControllerManager
 import me.magnum.melonds.ui.emulator.input.EmulatorMotionManager
 import me.magnum.melonds.ui.emulator.input.EmulatorRumbleManager
+import me.magnum.melonds.ui.emulator.input.FastForwardController
 import me.magnum.melonds.ui.emulator.input.FrontendInputHandler
 import me.magnum.melonds.ui.emulator.input.INativeInputListener
 import me.magnum.melonds.ui.emulator.input.InputProcessor
@@ -199,9 +199,16 @@ class EmulatorActivity : AppCompatActivity() {
     private lateinit var melonTouchHandler: MelonTouchHandler
     private lateinit var nativeInputListener: INativeInputListener
     private var lastNotifiedPowerSavingReason: PowerSavingMonitor.Reason? = null
+    private val fastForwardController = FastForwardController(
+        modeProvider = { viewModel.getFastForwardMode() },
+        onStateChanged = { enabled ->
+            binding.viewLayoutControls.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, enabled)
+            presentation?.layoutView?.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, enabled)
+            MelonEmulator.setFastForwardEnabled(enabled)
+        },
+    )
     private val frontendInputHandler = object : FrontendInputHandler() {
-        var fastForwardEnabled = false
-            private set
+        val fastForwardEnabled get() = fastForwardController.isEnabled
         var microphoneEnabled = true
             private set
 
@@ -215,24 +222,13 @@ class EmulatorActivity : AppCompatActivity() {
         }
 
         override fun onFastForwardPressed() {
-            val newState = when (viewModel.getFastForwardMode()) {
-                FastForwardMode.TOGGLE -> !fastForwardEnabled
-                FastForwardMode.HOLD -> true
-            }
-            setFastForwardEnabled(newState)
+            fastForwardController.onButtonPressed()
         }
 
         override fun onKeyReleased(key: Input) {
-            if (key == Input.FAST_FORWARD && fastForwardEnabled && viewModel.getFastForwardMode() == FastForwardMode.HOLD) {
-                setFastForwardEnabled(false)
+            if (key == Input.FAST_FORWARD) {
+                fastForwardController.onButtonReleased()
             }
-        }
-
-        private fun setFastForwardEnabled(enabled: Boolean) {
-            fastForwardEnabled = enabled
-            binding.viewLayoutControls.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, fastForwardEnabled)
-            presentation?.layoutView?.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, fastForwardEnabled)
-            MelonEmulator.setFastForwardEnabled(fastForwardEnabled)
         }
 
         override fun onMicrophonePressed() {
@@ -586,7 +582,11 @@ class EmulatorActivity : AppCompatActivity() {
                             emulatorLaunchValidatorDelegate.validateRom(it.rom)
                         }
                         EmulatorState.LoadingFirmware,
-                        EmulatorState.LoadingRom -> showLoadingState()
+                        EmulatorState.LoadingRom -> {
+                            // The emulator always starts a new session with fast-forward disabled
+                            fastForwardController.reset()
+                            showLoadingState()
+                        }
                         is EmulatorState.RunningRom,
                         is EmulatorState.RunningFirmware -> {
                             setupSustainedPerformanceMode()
