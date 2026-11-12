@@ -39,15 +39,40 @@ open class StoragePickerPreference(context: Context, attrs: AttributeSet?) : Pre
         initAttributes(attrs)
     }
 
-    open fun onDirectoryPicked(uri: Uri?) {
-        // TODO: properly add support for multi directory selection
-        val dirs = if (uri == null) return else setOf(uri.toString())
+    /**
+     * The currently selected URIs.
+     */
+    val selectedUris: Set<String>
+        get() = getPersistedStringSet(null).orEmpty()
 
+    /**
+     * Called when a file or directory is picked. With multi-selection, it's added to the current selection. Otherwise, it
+     * replaces it.
+     */
+    open fun onDirectoryPicked(uri: Uri?) {
+        if (uri == null) return
+
+        val newSelection = if (multiSelection) {
+            selectedUris + uri.toString()
+        } else {
+            setOf(uri.toString())
+        }
+        updateSelection(newSelection)
+    }
+
+    /**
+     * Removes the given URI from the current selection.
+     */
+    fun removeSelectedUri(uri: String) {
+        updateSelection(selectedUris - uri)
+    }
+
+    private fun updateSelection(selection: Set<String>) {
         if (isPersistent) {
-            persistStringSet(dirs)
+            persistStringSet(selection)
         }
 
-        onPreferenceChangeListener?.onPreferenceChange(this, dirs)
+        onPreferenceChangeListener?.onPreferenceChange(this, selection)
     }
 
     protected open fun initAttributes(attrs: AttributeSet?) {
@@ -56,7 +81,7 @@ open class StoragePickerPreference(context: Context, attrs: AttributeSet?) : Pre
 
         val attrArray = context.theme.obtainStyledAttributes(attrs, R.styleable.DirectoryPickerPreference, 0, 0)
         val count = attrArray.indexCount
-        for (i in 0..count) {
+        for (i in 0 until count) {
             val attr = attrArray.getIndex(i)
             when (attr) {
                 R.styleable.DirectoryPickerPreference_selection -> multiSelection = attrArray.getInt(R.styleable.DirectoryPickerPreference_selection, 0) == 1

@@ -591,8 +591,9 @@ class SharedPreferencesSettingsRepository(
     }
 
     override fun addRomSearchDirectory(directoryUri: Uri) {
+        val currentDirectories = preferences.getStringSet("rom_search_dirs", null).orEmpty()
         preferences.edit {
-            putStringSet("rom_search_dirs", setOf(directoryUri.toString()))
+            putStringSet("rom_search_dirs", currentDirectories + directoryUri.toString())
         }
     }
 

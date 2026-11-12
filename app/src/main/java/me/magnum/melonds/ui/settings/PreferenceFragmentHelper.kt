@@ -104,24 +104,46 @@ class PreferenceFragmentHelper(
 
             // Validate directory access before update preference
             if (directoryAccessValidator.getDirectoryAccessForPermission(it, storagePreference.permissions) == DirectoryAccessValidator.DirectoryAccessResult.OK) {
+                if (storagePreference.persistPermissions) {
+                    uriPermissionManager.persistDirectoryPermissions(it, storagePreference.permissions)
+                }
                 storagePreference.onDirectoryPicked(it)
             } else {
                 showInvalidDirectoryAccessDialog()
             }
         })
-        storagePreference.setOnPreferenceClickListener { preference ->
-            val initialUri = preference.getPersistedStringSet(null)?.firstOrNull()?.toUri()
-            filePickerLauncher.launch(initialUri)
+        storagePreference.setOnPreferenceClickListener {
+            val selectedUris = storagePreference.selectedUris
+            if (storagePreference.multiSelection && selectedUris.isNotEmpty()) {
+                showDirectoryListDialog(storagePreference) { filePickerLauncher.launch(selectedUris.first().toUri()) }
+            } else {
+                filePickerLauncher.launch(selectedUris.firstOrNull()?.toUri())
+            }
             true
         }
-        if (storagePreference.persistPermissions) {
-            storagePreference.addOnPreferenceChangeListener { _, newValue ->
-                (newValue as? Set<String>)?.firstOrNull()?.let {
-                    uriPermissionManager.persistDirectoryPermissions(it.toUri(), storagePreference.permissions)
-                }
-                false
+    }
+
+    /**
+     * Shows the selected directories, allowing the user to add more or to remove them.
+     */
+    private fun showDirectoryListDialog(storagePreference: StoragePickerPreference, onAddDirectory: () -> Unit) {
+        val context = fragment.requireContext()
+        val directories = storagePreference.selectedUris.sorted()
+        val directoryNames = directories.map { FileUtils.getAbsolutePathFromSAFUri(context, it.toUri()) ?: it }
+
+        AlertDialog.Builder(context)
+            .setTitle(R.string.rom_search_directories_title)
+            .setItems(directoryNames.toTypedArray()) { _, which ->
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.rom_search_directories_remove_title)
+                    .setMessage(context.getString(R.string.rom_search_directories_remove_message, directoryNames[which]))
+                    .setPositiveButton(R.string.remove) { _, _ -> storagePreference.removeSelectedUri(directories[which]) }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
             }
-        }
+            .setPositiveButton(R.string.rom_search_directories_add) { _, _ -> onAddDirectory() }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun setupFilePickerPreference(storagePreference: StoragePickerPreference) {

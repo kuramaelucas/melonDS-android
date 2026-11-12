@@ -155,6 +155,11 @@
     <string name="cache_size">Tamanho do cache: %s</string>
     <string name="cache_size_calculating">Tamanho do cache: calculando…</string>
     <string name="rom_search_directory">Diretório de pesquisa</string>
+    <string name="rom_search_directories_title">Diretórios de ROMs</string>
+    <string name="rom_search_directories_add">Adicionar diretório</string>
+    <string name="rom_search_directories_remove_title">Remover diretório?</string>
+    <string name="rom_search_directories_remove_message">As ROMs em %1$s não serão mais listadas. Os arquivos não serão apagados.</string>
+    <string name="remove">Remover</string>
     <string name="use_custom_bios">Usar BIOS e firmware personalizado</string>
     <string name="console_type">Sistema padrão</string>
     <string name="internal_firmware_settings">Configurações internas de firmware</string>
