@@ -1,12 +1,13 @@
 package me.magnum.melonds.ui.settings.fragments
 
-import android.content.Context
-import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.widget.Toast
 import android.widget.ArrayAdapter
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.edit
 import androidx.core.content.getSystemService
+import androidx.core.text.HtmlCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -25,10 +26,12 @@ import me.magnum.melonds.domain.model.multiplayer.DiscoveredMultiplayerSession
 import me.magnum.melonds.domain.model.multiplayer.MultiplayerPlayer
 import me.magnum.melonds.ui.settings.PreferenceFragmentTitleProvider
 import java.net.Inet4Address
+import java.net.NetworkInterface
 
 class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTitleProvider {
 
     private var discoveryJob: Job? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun getTitle() = getString(R.string.category_multiplayer)
 
@@ -53,9 +56,10 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         localAddressPreference = findPreference("multiplayer_local_address")!!
         connectPreference = findPreference("multiplayer_connect")!!
         statusPreference = findPreference("multiplayer_status")!!
+        val tutorialPreference = findPreference<Preference>("multiplayer_tutorial")!!
 
         updateVisibility(rolePreference.value)
-        localAddressPreference.summary = getLocalIpAddress(requireContext()) ?: getString(R.string.multiplayer_local_address_unknown)
+        localAddressPreference.summary = getLocalIpAddresses().joinToString("\n").ifEmpty { getString(R.string.multiplayer_local_address_unknown) }
 
         rolePreference.setOnPreferenceChangeListener { _, newValue ->
             // Changing the role invalidates the current session
@@ -70,6 +74,17 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         connectPreference.setOnPreferenceClickListener {
             onConnectClicked()
             true
+        }
+        tutorialPreference.setOnPreferenceClickListener {
+            showTutorial()
+            true
+        }
+
+        // Show the tutorial automatically the first time the multiplayer settings are opened
+        val preferences = preferenceManager.sharedPreferences
+        if (savedInstanceState == null && preferences != null && !preferences.getBoolean(KEY_TUTORIAL_SHOWN, false)) {
+            preferences.edit { putBoolean(KEY_TUTORIAL_SHOWN, true) }
+            showTutorial()
         }
     }
 
@@ -87,6 +102,14 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         statusJob?.cancel()
         statusJob = null
         super.onStop()
+    }
+
+    private fun showTutorial() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.multiplayer_tutorial_title)
+            .setMessage(HtmlCompat.fromHtml(getString(R.string.multiplayer_tutorial_message), HtmlCompat.FROM_HTML_MODE_COMPACT))
+            .setPositiveButton(R.string.ok, null)
+            .show()
     }
 
     private fun updateVisibility(role: String?) {
@@ -217,8 +240,11 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         discoveryJob = viewLifecycleOwner.lifecycleScope.launch {
             // The previous search must be fully stopped first, otherwise its cleanup could end the new search
             previousJob?.cancelAndJoin()
+            // Many devices drop broadcast packets (the session beacons) to save power unless a multicast lock is held
+            acquireMulticastLock()
             val started = withContext(Dispatchers.IO) { MelonEmulator.multiplayerStartDiscovery() }
             if (!started) {
+                releaseMulticastLock()
                 onFailure()
                 return@launch
             }
@@ -235,6 +261,7 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
                 withContext(NonCancellable + Dispatchers.IO) {
                     MelonEmulator.multiplayerStopDiscovery()
                 }
+                releaseMulticastLock()
             }
         }
     }
@@ -244,17 +271,52 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         discoveryJob = null
     }
 
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        val wifiManager = requireContext().applicationContext.getSystemService<WifiManager>() ?: return
+        multicastLock = wifiManager.createMulticastLock("melonDS:multiplayer-discovery").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        multicastLock?.takeIf { it.isHeld }?.release()
+        multicastLock = null
+    }
+
     override fun onDestroyView() {
         stopDiscovery()
+        // The discovery job may be cancelled before its cleanup gets to run
+        releaseMulticastLock()
         super.onDestroyView()
     }
 
-    private fun getLocalIpAddress(context: Context): String? {
-        val connectivityManager = context.getSystemService<ConnectivityManager>() ?: return null
-        val linkProperties = connectivityManager.getLinkProperties(connectivityManager.activeNetwork) ?: return null
-        return linkProperties.linkAddresses
-            .map { it.address }
-            .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-            ?.hostAddress
+    /**
+     * Returns the local IPv4 addresses that other devices can use to reach this one. The active network can't be used for
+     * this: when this device shares its own hotspot, the active network is the mobile data connection, while the other
+     * players connect through the hotspot interface. Wi-Fi and hotspot interfaces are listed first.
+     */
+    private fun getLocalIpAddresses(): List<String> {
+        val interfaces = try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        } catch (e: Exception) {
+            return emptyList()
+        }
+
+        return interfaces
+            .filter { runCatching { it.isUp && !it.isLoopback && !it.isVirtual }.getOrDefault(false) }
+            .sortedBy { if (WIRELESS_INTERFACE_PREFIXES.any { prefix -> it.name.startsWith(prefix) }) 0 else 1 }
+            .flatMap { networkInterface ->
+                networkInterface.inetAddresses.toList()
+                    .filter { it is Inet4Address && it.isSiteLocalAddress }
+                    .mapNotNull { it.hostAddress }
+            }
+            .distinct()
+    }
+
+    private companion object {
+        const val KEY_TUTORIAL_SHOWN = "multiplayer_tutorial_shown"
+        val WIRELESS_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap", "softap")
     }
 }

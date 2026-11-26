@@ -685,6 +685,25 @@
     <string name="multiplayer_host_address_hint">Enter the IP address shown on the host device. Both devices must be on the same Wi-Fi network.</string>
     <string name="multiplayer_local_address">This device\'s IP address</string>
     <string name="multiplayer_local_address_unknown">Not connected to a Wi-Fi network</string>
+    <string name="multiplayer_tutorial_title">How to play multiplayer</string>
+    <string name="multiplayer_tutorial_summary">Step-by-step guide and troubleshooting</string>
+    <string name="multiplayer_tutorial_message"><![CDATA[
+This emulates the DS local wireless communication (trades, battles, co-op). Both devices must be on the <b>same Wi-Fi network</b>, or one device must be connected to the other\'s <b>mobile hotspot</b> (mobile data is not used).<br><br>
+<b>1. Prepare both devices</b><br>
+Use the same game (same version and region) and, ideally, the same version of this app on both devices.<br><br>
+<b>2. On the host device</b><br>
+Set <i>Multiplayer</i> to <i>Host</i>, choose a player name and tap <i>Start hosting</i>. Take note of <i>This device\'s IP address</i>.<br><br>
+<b>3. On the other device</b><br>
+Set <i>Multiplayer</i> to <i>Join</i>. Tap <i>Search for sessions</i> and pick the host\'s session, or type the host\'s IP address in <i>Host IP address</i>. Then tap <i>Connect</i>.<br><br>
+<b>4. Play</b><br>
+Once <i>Status</i> shows the other player, open the game on both devices and use the game\'s local wireless option (e.g. Union Room, DS Wireless Play). The session is also started automatically when a game is launched with <i>Host</i> or <i>Join</i> selected. Start hosting before the other player joins.<br><br>
+<b>Troubleshooting</b><br>
+• <b>Failed to connect:</b> make sure the host is hosting, the IP address is correct and both devices are on the same network.<br>
+• <b>Public, guest, hotel or school networks</b> usually block devices from talking to each other. Use one of the phones\' hotspot instead.<br>
+• <b>The session doesn\'t show up in the search:</b> some routers block discovery. Type the host\'s IP address manually.<br>
+• Turn off <b>VPNs</b>, private DNS apps and firewalls on both devices. Local UDP ports 7063 and 7064 must be reachable.<br>
+• <b>Communication errors or disconnections in-game:</b> stay close to the router, keep the app open on screen and avoid fast-forward during multiplayer. High ping (above ~50 ms) causes errors.
+]]></string>
     <string-array name="multiplayer_role_options">
         <item>@string/multiplayer_role_off</item>
         <item>@string/multiplayer_role_host</item>

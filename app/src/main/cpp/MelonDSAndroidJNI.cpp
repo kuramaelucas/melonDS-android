@@ -965,6 +965,10 @@ void* emulate(void*)
         {
             // The frame may use the multiplayer interface (processing and sending/receiving packets)
             std::lock_guard<std::mutex> interfaceLock(multiplayerInterfaceMutex);
+            // The background pump is idle while a game is running, so the session must be serviced here.
+            // Otherwise the host never accepts connections, stops advertising itself and player updates
+            // are never received. Games only exchange packets while their wireless mode is active.
+            melonDS::MPInterface::Get().Process();
             nLines = MelonDSAndroid::loop();
         }
 

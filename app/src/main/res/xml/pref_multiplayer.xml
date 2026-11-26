@@ -3,6 +3,12 @@
         xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <Preference
+            android:key="multiplayer_tutorial"
+            android:title="@string/multiplayer_tutorial_title"
+            android:summary="@string/multiplayer_tutorial_summary"
+            app:iconSpaceReserved="false" />
+
     <ListPreference
             android:key="multiplayer_role"
             android:title="@string/multiplayer_role_title"
