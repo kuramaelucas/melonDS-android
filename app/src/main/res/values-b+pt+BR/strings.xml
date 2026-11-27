@@ -435,6 +435,10 @@
     <string name="multiplayer_host_address_hint">Digite o endereço IP exibido no dispositivo anfitrião. Os dois dispositivos devem estar na mesma rede Wi-Fi.</string>
     <string name="multiplayer_local_address">Endereço IP deste dispositivo</string>
     <string name="multiplayer_local_address_unknown">Não conectado a uma rede Wi-Fi</string>
+    <string name="multiplayer_local_network_permission_title">Acesso à rede local</string>
+    <string name="multiplayer_local_network_permission_denied">O multijogador precisa da permissão de acesso a dispositivos na rede local (Dispositivos por perto). Sem ela, este aparelho não consegue encontrar nem se conectar a outros jogadores. Você pode concedê-la nas configurações do app, em Permissões.</string>
+    <string name="multiplayer_local_network_permission_missing">O multijogador não foi iniciado: o acesso à rede local não foi permitido. Abra as configurações de multijogador para permitir.</string>
+    <string name="multiplayer_open_app_settings">Abrir configurações</string>
     <string name="multiplayer_tutorial_title">Como jogar em multijogador</string>
     <string name="multiplayer_tutorial_summary">Passo a passo e solução de problemas</string>
     <string name="multiplayer_tutorial_message"><![CDATA[
@@ -448,6 +452,7 @@ Mude <i>Multijogador</i> para <i>Entrar</i>. Toque em <i>Procurar sessões</i> e
 <b>4. Jogue</b><br>
 Quando o <i>Status</i> mostrar o outro jogador, abra o jogo nos dois aparelhos e use a opção de comunicação sem fio local do jogo (ex.: Union Room, DS Wireless Play). A sessão também é iniciada automaticamente ao abrir um jogo com <i>Hospedar</i> ou <i>Entrar</i> selecionado. Comece a hospedar antes do outro jogador entrar.<br><br>
 <b>Solução de problemas</b><br>
+• <b>Permita o acesso à rede local</b> (Dispositivos por perto) quando for pedido, nos dois aparelhos. No Android 17 ou mais novo, o multijogador não funciona sem isso. Se você negou, conceda nas configurações do app, em Permissões.<br>
 • <b>Falha ao conectar:</b> confira se o anfitrião está hospedando, se o IP está correto e se os dois aparelhos estão na mesma rede.<br>
 • <b>Redes públicas, de visitantes, de hotel ou de escola</b> normalmente impedem que os aparelhos conversem entre si. Use o hotspot de um dos celulares.<br>
 • <b>A sessão não aparece na busca:</b> alguns roteadores bloqueiam a busca. Digite o IP do anfitrião manualmente.<br>

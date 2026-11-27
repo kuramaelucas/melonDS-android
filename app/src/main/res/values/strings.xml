@@ -685,6 +685,10 @@
     <string name="multiplayer_host_address_hint">Enter the IP address shown on the host device. Both devices must be on the same Wi-Fi network.</string>
     <string name="multiplayer_local_address">This device\'s IP address</string>
     <string name="multiplayer_local_address_unknown">Not connected to a Wi-Fi network</string>
+    <string name="multiplayer_local_network_permission_title">Local network access</string>
+    <string name="multiplayer_local_network_permission_denied">Multiplayer needs permission to access devices in the local network (Nearby devices). Without it, this device can\'t find or connect to other players. You can grant it in the app settings, under Permissions.</string>
+    <string name="multiplayer_local_network_permission_missing">Multiplayer was not started: local network access was not granted. Open the multiplayer settings to grant it.</string>
+    <string name="multiplayer_open_app_settings">Open settings</string>
     <string name="multiplayer_tutorial_title">How to play multiplayer</string>
     <string name="multiplayer_tutorial_summary">Step-by-step guide and troubleshooting</string>
     <string name="multiplayer_tutorial_message"><![CDATA[
@@ -698,6 +702,7 @@ Set <i>Multiplayer</i> to <i>Join</i>. Tap <i>Search for sessions</i> and pick t
 <b>4. Play</b><br>
 Once <i>Status</i> shows the other player, open the game on both devices and use the game\'s local wireless option (e.g. Union Room, DS Wireless Play). The session is also started automatically when a game is launched with <i>Host</i> or <i>Join</i> selected. Start hosting before the other player joins.<br><br>
 <b>Troubleshooting</b><br>
+• <b>Allow local network access</b> (Nearby devices) when asked, on both devices. On Android 17 and newer, multiplayer doesn\'t work without it. If you denied it, grant it in the app settings, under Permissions.<br>
 • <b>Failed to connect:</b> make sure the host is hosting, the IP address is correct and both devices are on the same network.<br>
 • <b>Public, guest, hotel or school networks</b> usually block devices from talking to each other. Use one of the phones\' hotspot instead.<br>
 • <b>The session doesn\'t show up in the search:</b> some routers block discovery. Type the host\'s IP address manually.<br>

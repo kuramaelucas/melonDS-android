@@ -15,6 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.MelonEmulator
 import me.magnum.melonds.R
+import me.magnum.melonds.common.LocalNetworkPermission
 import me.magnum.melonds.common.PermissionHandler
 import me.magnum.melonds.common.romprocessors.RomFileProcessorFactory
 import me.magnum.melonds.common.runtime.ScreenshotFrameBufferProvider
@@ -234,7 +235,14 @@ class AndroidEmulatorManager(
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         val playerName = preferences.getString("multiplayer_player_name", null)?.takeIf { it.isNotBlank() } ?: "Player"
 
-        when (preferences.getString("multiplayer_role", "off")) {
+        val role = preferences.getString("multiplayer_role", "off")
+        if ((role == "host" || role == "join") && !LocalNetworkPermission.isGranted(context)) {
+            // The permission can only be requested from an activity. The multiplayer settings request it
+            showMultiplayerError(R.string.multiplayer_local_network_permission_missing)
+            return
+        }
+
+        when (role) {
             "host" -> {
                 if (!MelonEmulator.multiplayerStartHost(playerName)) {
                     showMultiplayerError(R.string.multiplayer_host_failed)

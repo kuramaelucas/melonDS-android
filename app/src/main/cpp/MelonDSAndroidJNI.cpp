@@ -65,10 +65,22 @@ std::thread multiplayerPumpThread;
 bool multiplayerPumpRunning = false;
 bool multiplayerPumpActive = false;
 
+bool paused;
+
+// The pump must service the session whenever the emulator thread isn't running frames: when no game is
+// running, but also while the game is paused (in-game menu, settings opened from the game, app in the
+// background). Otherwise nobody answers the other players and the connection times out.
+static void setMultiplayerPumpActive(bool active)
+{
+    std::lock_guard<std::mutex> lock(multiplayerMutex);
+    multiplayerPumpActive = active;
+    multiplayerPumpCondition.notify_all();
+}
+
 static void startMultiplayerPump()
 {
     std::lock_guard<std::mutex> lock(multiplayerMutex);
-    multiplayerPumpActive = !started;
+    multiplayerPumpActive = !started || paused;
 
     multiplayerPumpCondition.notify_all();
     if (multiplayerPumpRunning)
@@ -111,7 +123,6 @@ static void stopMultiplayerPump()
     multiplayerPumpThread.join();
 }
 bool stop;
-bool paused;
 std::atomic_bool isThreadReallyPaused = false;
 int observedFrames = 0;
 float fps = 0;
@@ -408,6 +419,9 @@ Java_me_magnum_melonds_MelonEmulator_pauseEmulation(JNIEnv* env, jobject thiz)
         pthread_mutex_unlock(&emuThreadMutex);
     }
 
+    // The emulator thread stops servicing the multiplayer session while paused
+    setMultiplayerPumpActive(true);
+
     MelonDSAndroid::pause();
 }
 
@@ -428,6 +442,9 @@ Java_me_magnum_melonds_MelonEmulator_resumeEmulation(JNIEnv* env, jobject thiz)
     if (started) {
         pthread_mutex_unlock(&emuThreadMutex);
     }
+
+    // Once the game is running again, the emulator thread takes over the multiplayer session
+    setMultiplayerPumpActive(!started);
 
     MelonDSAndroid::resume();
 }

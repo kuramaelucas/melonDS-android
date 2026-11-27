@@ -1,6 +1,10 @@
 package me.magnum.melonds.ui.settings.fragments
 
+import android.content.Intent
+import android.net.Uri
 import android.net.wifi.WifiManager
+import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.widget.Toast
 import android.widget.ArrayAdapter
@@ -22,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.MelonEmulator
 import me.magnum.melonds.R
+import me.magnum.melonds.common.LocalNetworkPermission
 import me.magnum.melonds.domain.model.multiplayer.DiscoveredMultiplayerSession
 import me.magnum.melonds.domain.model.multiplayer.MultiplayerPlayer
 import me.magnum.melonds.ui.settings.PreferenceFragmentTitleProvider
@@ -32,6 +37,18 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
 
     private var discoveryJob: Job? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+
+    // Action to run once the local network permission is granted
+    private var pendingNetworkAction: (() -> Unit)? = null
+    private val localNetworkPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = pendingNetworkAction
+        pendingNetworkAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            showLocalNetworkPermissionDeniedDialog()
+        }
+    }
 
     override fun getTitle() = getString(R.string.category_multiplayer)
 
@@ -68,11 +85,12 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
             true
         }
         searchPreference.setOnPreferenceClickListener {
-            showSessionSearchDialog(hostAddressPreference)
+            withLocalNetworkPermission { showSessionSearchDialog(hostAddressPreference) }
             true
         }
         connectPreference.setOnPreferenceClickListener {
-            onConnectClicked()
+            // Stopping a session doesn't need network access
+            if (MelonEmulator.multiplayerIsActive()) onConnectClicked() else withLocalNetworkPermission { onConnectClicked() }
             true
         }
         tutorialPreference.setOnPreferenceClickListener {
@@ -102,6 +120,29 @@ class MultiplayerPreferencesFragment : BasePreferenceFragment(), PreferenceFragm
         statusJob?.cancel()
         statusJob = null
         super.onStop()
+    }
+
+    private fun withLocalNetworkPermission(action: () -> Unit) {
+        if (LocalNetworkPermission.isGranted(requireContext())) {
+            action()
+            return
+        }
+
+        pendingNetworkAction = action
+        localNetworkPermissionLauncher.launch(LocalNetworkPermission.PERMISSION)
+    }
+
+    private fun showLocalNetworkPermissionDeniedDialog() {
+        // Once denied twice, the system no longer shows the request, so the permission must be granted in the app settings
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.multiplayer_local_network_permission_title)
+            .setMessage(R.string.multiplayer_local_network_permission_denied)
+            .setPositiveButton(R.string.multiplayer_open_app_settings) { _, _ ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", requireContext().packageName, null))
+                startActivity(intent)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showTutorial() {
